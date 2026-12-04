@@ -56,6 +56,7 @@ label{font-size:13px;color:var(--mu);display:block;margin-top:6px}
  <main id="main"></main>
 </div>
 <div id="modal" class="hide"></div>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 const URL_="https://hjvhnumqiblcqqahofea.supabase.co",KEY="sb_publishable_h8w1HvGNfcpkq8iasoXVEQ_ZWthgHQR";
@@ -63,7 +64,7 @@ const sb=supabase.createClient(URL_,KEY);
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const TABS=[["dash","لوحة التحكم"],["props","العقارات"],["clients","العملاء"],["archive","أرشيف واتساب"],["assist","المساعدون"],["reports","التقارير"]];
-const LIVE=["dash","props"];let tab="dash",showArch=false;
+const LIVE=["dash","props","archive"];let tab="dash",showArch=false;
 const ST={available:"متاح",reserved:"محجوز",sold:"مباع"};
 
 async function boot(){
@@ -83,7 +84,7 @@ $("out").onclick=async()=>{await sb.auth.signOut();show(false)};
 function render(){
  $("nav").innerHTML=TABS.map(t=>`<button data-k="${t[0]}" class="${t[0]==tab?"on":""} ${LIVE.includes(t[0])?"":"soon"}">${t[1]}</button>`).join("");
  [...$("nav").children].forEach(b=>b.onclick=()=>{tab=b.dataset.k;render()});
- if(tab=="dash")dash();else if(tab=="props")props();
+ if(tab=="dash")dash();else if(tab=="props")props();else if(tab=="archive")arch();
  else $("main").innerHTML='<div class="card">هذا القسم لم يُبنَ بعد، وسيأتي في مرحلته.</div>';
 }
 async function cnt(t,f){let q=sb.from(t).select("*",{count:"exact",head:true});if(f)q=f(q);const {count,error}=await q;return error?"خطأ":count}
@@ -163,6 +164,79 @@ async function save(p){
  if(fails.length){$("fe").textContent="تم حفظ العقار، لكن فشل رفع: "+fails.join(" | ");$("sv").disabled=false;props();return}
  $("modal").classList.add("hide");props();
 }
+/* ===== أرشيف واتساب ===== */
+const AD=s=>s.replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d));
+const LRE=/^[\u200e\u200f\u202a-\u202e]*\[?(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})\s*[,،]?\s+(\d{1,2})[:.](\d{2})(?::(\d{2}))?\s*([AaPp]\.?[Mm]\.?|[صم])?\]?\s*(?:-\s*)?(.*)$/;
+const MEDIA=/<attached:|\(file attached\)|<Media omitted>|<الوسائط|تم استبعاد الوسائط|\(الملف مرفق\)|ملف مرفق/i;
+const p2=n=>String(n).padStart(2,"0");
+function parseChat(text,label){
+ text=AD(text.replace(/^\ufeff/,"")).replace(/[\u200e\u200f\u202a-\u202e]/g,"");const raw=[];let cur=null;
+ for(const ln of text.split(/\r?\n/)){const m=LRE.exec(ln);if(m){cur={m,rest:m[8]};raw.push(cur)}else if(cur)cur.rest+="\n"+ln}
+ const dmy=raw.some(r=>+r.m[1]>12)?true:raw.some(r=>+r.m[2]>12)?false:true;
+ const out=[];
+ for(const r of raw){const m=r.m;let d=+m[dmy?1:2],mo=+m[dmy?2:1],y=+m[3],h=+m[4];
+  if(y<100)y+=2000;if(mo<1||mo>12||d<1||d>31||h>23)continue;
+  if(m[7]){const pm=/^[Pp]|م/.test(m[7]);if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}
+  const iso=`${y}-${p2(mo)}-${p2(d)}T${p2(h)}:${m[5]}:${p2(m[6]||0)}Z`;
+  let rest=r.rest.replace(/^[\u200e\u200f]+/,""),sender=null,body=rest,kind="text";
+  const i=rest.indexOf(": ");
+  if(i>0&&i<60){sender=rest.slice(0,i).replace(/[\u200e\u200f]/g,"");body=rest.slice(i+2)}else kind="system";
+  if(kind==="text"&&MEDIA.test(body))kind="media";
+  out.push({sent_at:iso,sender,is_me:sender&&label?sender!==label:null,body,kind})}
+ return out}
+function cleanLabel(n){return n.replace(/^.*[\/\\]/,"").replace(/\.(txt|zip)$/i,"").replace(/^(WhatsApp Chat with|WhatsApp Chat -|دردشة واتساب مع|محادثة واتساب مع)\s*/i,"").replace(/[\u200e\u200f]/g,"").trim()}
+function normPhone(l){if(!/^[+\d\s\-()]{7,}$/.test(l))return null;let d=l.replace(/\D/g,"");if(d.startsWith("00"))d=d.slice(2);
+ if(d.length===10&&d[0]==="0")d="967"+d.slice(1);else if(d.length===9&&d[0]==="7")d="967"+d;return d}
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
+async function arch(){
+ $("main").innerHTML=`<div class="card"><b>استيراد ملفات تصدير واتساب</b><p class="mu">اختر ملفات .txt أو .zip (عدة ملفات دفعة واحدة). تُحفظ النسخة الأصلية ولا يُرسل شيء لأي عميل. التحليل بالذكاء الاصطناعي يأتي في الخطوة التالية.</p><input id="af" type="file" accept=".txt,.zip" multiple><button class="btn w" id="ai">ابدأ الاستيراد</button><progress id="ab" value="0" max="1" style="width:100%;margin-top:8px"></progress><div id="alog" class="mu"></div></div>
+ <div class="row" style="margin:10px 0"><input id="aq" placeholder="ابحث في كل الرسائل: كلمة، رقم، منطقة، سعر"><button class="btn" id="as" style="flex:none">بحث</button></div><div id="alist"></div>`;
+ $("ai").onclick=runImport;$("as").onclick=()=>{const q=$("aq").value.trim();q?search(q):listConvs()};listConvs()}
+async function runImport(){
+ const files=[...$("af").files],log=$("alog");if(!files.length){log.textContent="اختر ملفًا أولًا.";return}
+ $("ai").disabled=true;log.innerHTML="";const L=t=>{log.insertAdjacentHTML("beforeend","<div>"+esc(t)+"</div>")};
+ let ok=0,dup=0,bad=0;
+ for(let i=0;i<files.length;i++){const f=files[i];$("ab").value=i/files.length;
+  try{const buf=await f.arrayBuffer(),sha=hex(await crypto.subtle.digest("SHA-256",buf));
+   const ex=await sb.from("import_files").select("id").eq("sha256",sha).maybeSingle();
+   if(ex.data){dup++;L(f.name+": مستورد مسبقًا، تم التخطي");continue}
+   const isZip=/\.zip$/i.test(f.name),chats=[];
+   if(isZip){const z=await JSZip.loadAsync(buf);for(const e of Object.values(z.files)){if(e.dir||!/\.txt$/i.test(e.name))continue;
+     let lb=cleanLabel(e.name);if(/^_?chat$/i.test(lb))lb=cleanLabel(f.name);chats.push({label:lb,text:await e.async("string")})}}
+   else chats.push({label:cleanLabel(f.name),text:new TextDecoder("utf-8").decode(buf)});
+   if(!chats.length)throw new Error("لا يوجد ملف محادثة نصي داخل الملف");
+   const path=`archive/${sha}.${isZip?"zip":"txt"}`;
+   const up=await sb.storage.from("property-media").upload(path,f,{contentType:isZip?"application/zip":"text/plain"});if(up.error)throw up.error;
+   const fi=await sb.from("import_files").insert({sha256:sha,original_name:f.name,storage_path:path,size:f.size}).select("id").single();if(fi.error)throw fi.error;
+   for(const c of chats){const ms=parseChat(c.text,c.label);
+    if(!ms.length){bad++;L(c.label+": لم أتعرف على صيغة الرسائل، لم يُستورد");continue}
+    const cv=await sb.from("conversations").insert({file_id:fi.data.id,contact_label:c.label,phone:normPhone(c.label),msg_count:ms.length,first_msg_at:ms[0].sent_at,last_msg_at:ms[ms.length-1].sent_at}).select("id").single();if(cv.error)throw cv.error;
+    for(let k=0;k<ms.length;k+=500){const r=await sb.from("messages").insert(ms.slice(k,k+500).map((m,j)=>({...m,conversation_id:cv.data.id,idx:k+j})));if(r.error)throw r.error}
+    ok++;L(`${c.label}: ${ms.length} رسالة`)}
+  }catch(e){bad++;L(f.name+": خطأ — "+(e.message||e))}}
+ $("ab").value=1;L(`انتهى: ${ok} محادثة نجحت، ${dup} مكررة، ${bad} أخطاء`);$("ai").disabled=false;listConvs()}
+async function listConvs(){
+ const {data,error}=await sb.from("conversations").select("id,contact_label,phone,msg_count,first_msg_at,last_msg_at").order("last_msg_at",{ascending:false}).limit(200);
+ if(error){$("alist").textContent="خطأ: "+error.message;return}
+ if(!data.length){$("alist").innerHTML='<div class="card">لا توجد محادثات مستوردة بعد.</div>';return}
+ $("alist").innerHTML=`<p class="mu">${data.length} محادثة (الأحدث أولًا)</p>`+data.map(c=>`<div class="p" data-c="${c.id}"><div><b>${esc(c.contact_label||"بدون اسم")}</b><div class="mu">${c.phone?esc(c.phone)+" · ":""}${c.msg_count} رسالة</div><div class="mu">${esc((c.first_msg_at||"").slice(0,10))} ← ${esc((c.last_msg_at||"").slice(0,10))}</div></div></div>`).join("");
+ [...document.querySelectorAll("[data-c]")].forEach(el=>el.onclick=()=>openConv(el.dataset.c))}
+async function search(q){
+ $("alist").textContent="جارٍ البحث…";
+ const {data,error}=await sb.from("messages").select("conversation_id,sent_at,sender,body,conversations(contact_label,phone)").ilike("body","%"+q.replace(/[%_]/g,"")+"%").order("sent_at",{ascending:false}).limit(60);
+ if(error){$("alist").textContent="خطأ: "+error.message;return}
+ if(!data.length){$("alist").innerHTML='<div class="card">لا نتائج.</div>';return}
+ $("alist").innerHTML=`<p class="mu">${data.length} نتيجة (حتى 60)</p>`+data.map(m=>`<div class="p" data-c="${m.conversation_id}"><div><b>${esc(m.conversations&&m.conversations.contact_label||"")}</b> <span class="mu">${esc((m.sent_at||"").slice(0,16).replace("T"," "))}</span><div>${esc(m.sender||"")}: ${esc((m.body||"").slice(0,200))}</div></div></div>`).join("");
+ [...document.querySelectorAll("[data-c]")].forEach(el=>el.onclick=()=>openConv(el.dataset.c))}
+async function openConv(id){
+ const [c,m]=await Promise.all([sb.from("conversations").select("*").eq("id",id).single(),sb.from("messages").select("sent_at,sender,is_me,body,kind").eq("conversation_id",id).order("idx").limit(1000)]);
+ if(c.error||m.error){alert("خطأ في التحميل");return}
+ $("modal").innerHTML=`<div class="box"><b>${esc(c.data.contact_label||"")}</b><div class="mu">${c.data.msg_count} رسالة${m.data.length<c.data.msg_count?" (يعرض أول 1000)":""}</div>
+ <div style="max-height:60vh;overflow-y:auto;margin:10px 0">${m.data.map(x=>`<div style="margin:6px 0;${x.is_me?"text-align:left":""}"><span class="mu">${esc((x.sent_at||"").slice(0,16).replace("T"," "))} ${esc(x.sender||"")}</span><div style="white-space:pre-wrap">${x.kind==="media"?"[مرفق] ":""}${esc(x.body)}</div></div>`).join("")}</div>
+ <button class="btn d w" id="dc">حذف هذه المحادثة نهائيًا</button><button class="btn g w" id="cc">إغلاق</button></div>`;
+ $("modal").classList.remove("hide");$("cc").onclick=()=>$("modal").classList.add("hide");
+ $("dc").onclick=async()=>{if(!confirm("حذف المحادثة ورسائلها؟ الملف الأصلي المحفوظ لا يُحذف."))return;const r=await sb.from("conversations").delete().eq("id",id);if(r.error){alert(r.error.message);return}$("modal").classList.add("hide");listConvs()}}
+
 boot();
 </script>
 </body>
