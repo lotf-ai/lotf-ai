@@ -184,7 +184,7 @@ function parseChat(text,label){
   if(kind==="text"&&MEDIA.test(body))kind="media";
   out.push({sent_at:iso,sender,is_me:sender&&label?sender!==label:null,body,kind})}
  return out}
-function cleanLabel(n){return n.replace(/^.*[\/\\]/,"").replace(/\.(txt|zip)$/i,"").replace(/^(WhatsApp Chat with|WhatsApp Chat -|دردشة واتساب مع|محادثة واتساب مع)\s*/i,"").replace(/[\u200e\u200f]/g,"").trim()}
+function cleanLabel(n){return n.replace(/^.*[\/\\]/,"").replace(/\.(txt|zip)$/i,"").replace(/\s*\(\d+\)$/,"").replace(/^(WhatsApp Chat with|WhatsApp Chat -|دردشة في واتساب مع|دردشة واتساب مع|محادثة في واتساب مع|محادثة واتساب مع|دردشة WhatsApp مع)\s*/i,"").replace(/[\u200e\u200f]/g,"").trim()}
 function normPhone(l){if(!/^[+\d\s\-()]{7,}$/.test(l))return null;let d=l.replace(/\D/g,"");if(d.startsWith("00"))d=d.slice(2);
  if(d.length===10&&d[0]==="0")d="967"+d.slice(1);else if(d.length===9&&d[0]==="7")d="967"+d;return d}
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
