@@ -206,7 +206,7 @@ async function runImport(){
    else chats.push({label:cleanLabel(f.name),text:new TextDecoder("utf-8").decode(buf)});
    if(!chats.length)throw new Error("لا يوجد ملف محادثة نصي داخل الملف");
    const path=`archive/${sha}.${isZip?"zip":"txt"}`;
-   const up=await sb.storage.from("property-media").upload(path,f,{contentType:isZip?"application/zip":"text/plain"});if(up.error)throw up.error;
+   const up=await sb.storage.from("property-media").upload(path,f,{contentType:isZip?"application/zip":"text/plain",upsert:true});if(up.error)throw up.error;
    const fi=await sb.from("import_files").insert({sha256:sha,original_name:f.name,storage_path:path,size:f.size}).select("id").single();if(fi.error)throw fi.error;
    for(const c of chats){const ms=parseChat(c.text,c.label);
     if(!ms.length){bad++;L(c.label+": لم أتعرف على صيغة الرسائل، لم يُستورد");continue}
